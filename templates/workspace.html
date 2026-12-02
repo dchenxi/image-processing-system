@@ -26,8 +26,9 @@
         .algo-btn:hover { background-color: rgba(6, 182, 212, 0.1); color: var(--accent-color); }
         .algo-btn.active { background-color: rgba(6, 182, 212, 0.15); border-color: rgba(6, 182, 212, 0.3); color: var(--accent-color); font-weight: 600; box-shadow: inset 4px 0 0 var(--accent-color); }
         .workspace-area { padding: 20px; }
-        .image-container { position: relative; background-color: #0b1120; border: 1px solid var(--border-color); border-radius: 12px; min-height: 400px; display: flex; align-items: center; justify-content: center; overflow: hidden; box-shadow: inset 0 4px 20px rgba(0,0,0,0.5); }
-        .image-container img { max-width: 100%; max-height: 600px; object-fit: contain; border-radius: 4px; }
+        .image-container { position: relative; background-color: #0b1120; border: 1px solid var(--border-color); border-radius: 12px; height: 520px; display: block; overflow: auto; box-shadow: inset 0 4px 20px rgba(0,0,0,0.5); }
+        .img-viewport { width: max-content; min-width: 100%; min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 14px; }
+        .image-container img { display: block; border-radius: 4px; }
         .panel-title { font-size: 1rem; color: var(--text-muted); margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
         .control-panel { background-color: var(--panel-bg); border: 1px solid var(--border-color); border-radius: 12px; padding: 20px; margin-top: 20px; }
         .param-group { display: none; align-items: center; gap: 15px; flex-wrap: wrap; }
@@ -46,8 +47,8 @@
         .badge-time { background-color: rgba(16, 185, 129, 0.2); color: #10b981; border: 1px solid #10b981; }
         .slider-wrapper { display: flex; flex-direction: column; justify-content: center; position: relative; }
         .slider-wrapper input[type="range"] { margin-bottom: 0; }
-        .ticks-container { display: flex; justify-content: space-between; padding: 0 8px; margin-top: 2px; pointer-events: none; }
-        .tick { width: 4px; height: 4px; background-color: #64748b; border-radius: 50%; }
+        .ticks-container { position: relative; height: 6px; margin-top: 2px; pointer-events: none; }
+        .tick { position: absolute; top: 1px; width: 4px; height: 4px; background-color: #64748b; border-radius: 50%; transform: translateX(-50%); }
     </style>
 </head>
 <body>
@@ -84,7 +85,7 @@
                 <button class="algo-btn" data-algo="canny"><i class="fa-solid fa-border-all"></i>边缘 (Canny)</button>
                 <button class="algo-btn" data-algo="sobel"><i class="fa-solid fa-border-top-left"></i>边缘 (Sobel)</button>
                 <button class="algo-btn" data-algo="otsu"><i class="fa-solid fa-circle-half-stroke"></i>阈值 (Otsu)</button>
-                <button class="algo-btn" data-algo="adaptive_thresh"><i class="fa-solid fa-mosaic"></i>自适应阈值</button>
+                <button class="algo-btn" data-algo="adaptive_thresh"><i class="fa-solid fa-table-cells"></i>自适应阈值</button>
                 <button class="algo-btn" data-algo="watershed"><i class="fa-solid fa-water"></i>区域 (分水岭)</button>
                 <button class="algo-btn" data-algo="kmeans_region"><i class="fa-solid fa-layer-group"></i>区域 (K-Means)</button>
             </div>
@@ -93,21 +94,24 @@
                 <div class="row">
                     <div class="col-md-6 mb-3">
                         <div class="panel-title"><span><i class="fa-regular fa-image me-2"></i>原始图像</span></div>
-                        <div class="image-container"><img src="/static/uploads/{{ image }}" alt="原图"></div>
+                        <div class="image-container"><div class="img-viewport"><img id="origin-img" src="/static/uploads/{{ image }}" alt="原图"></div></div>
                     </div>
                     
                     <div class="col-md-6 mb-3">
                         <div class="panel-title">
                             <span><i class="fa-solid fa-wand-magic-sparkles me-2"></i>处理结果</span>
                             <div>
+                                <span id="size-display" class="badge bg-secondary d-none me-2">0×0</span>
                                 <span id="time-display" class="badge badge-time d-none me-2">耗时: 0 ms</span>
                                 <a href="#" id="download-btn" class="btn btn-outline-custom btn-sm d-none"><i class="fa-solid fa-download me-1"></i> 下载</a>
                             </div>
                         </div>
                         <div class="image-container">
                             <div class="loading-overlay" id="loading-overlay"><div class="spinner"></div></div>
-                            <span id="placeholder-text" class="text-white fst-italic"><i class="fa-solid fa-arrow-right me-2"></i>请在下方选择参数并执行处理</span>
-                            <img id="result-img" src="" alt="结果图" class="d-none">
+                            <div class="img-viewport">
+                                <span id="placeholder-text" class="text-white fst-italic"><i class="fa-solid fa-arrow-right me-2"></i>请在下方选择参数并执行处理</span>
+                                <img id="result-img" src="" alt="结果图" class="d-none">
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -118,12 +122,13 @@
                         
                         <div id="params-area" class="w-100">
                             <div id="param-translate" class="param-group active">
-                                <label class="fw-bold text-light">X 轴偏移:</label>
-                                <input type="range" class="form-range w-25" id="tx-input" min="-200" max="200" value="50" step="10">
-                                <span id="tx-val" class="badge bg-secondary fs-6">50</span>
-                                <label class="fw-bold text-light ms-3">Y 轴偏移:</label>
-                                <input type="range" class="form-range w-25" id="ty-input" min="-200" max="200" value="50" step="10">
-                                <span id="ty-val" class="badge bg-secondary fs-6">50</span>
+                                <label class="fw-bold text-light">X 轴偏移(%):</label>
+                                <input type="range" class="form-range w-25" id="tx-input" min="-100" max="100" value="20" step="5">
+                                <span id="tx-val" class="badge bg-secondary fs-6">20</span>
+                                <label class="fw-bold text-light ms-3">Y 轴偏移(%):</label>
+                                <input type="range" class="form-range w-25" id="ty-input" min="-100" max="100" value="20" step="5">
+                                <span id="ty-val" class="badge bg-secondary fs-6">20</span>
+                                <span class="text-secondary small ms-3">相对图像宽/高</span>
                             </div>
 
                             <div id="param-arithmetic_add" class="param-group">
@@ -190,9 +195,9 @@
                             </div>
 
                             <div id="param-fft_lowpass" class="param-group">
-                                <label class="fw-bold text-light">截止频率半径:</label>
-                                <input type="range" class="form-range w-50" id="d0-input" min="5" max="100" value="30" step="5">
-                                <span id="d0-val" class="badge bg-secondary fs-6">30</span>
+                                <label class="fw-bold text-light">截止频率半径 D0:</label>
+                                <input type="range" class="form-range w-50" id="d0-input" min="5" max="600" value="60" step="5">
+                                <span id="d0-val" class="badge bg-secondary fs-6">60</span>
                             </div>
 
                             <div id="param-canny" class="param-group">
@@ -218,11 +223,16 @@
                                 <input type="range" class="form-range w-25" id="block-input" min="3" max="31" value="11" step="2">
                                 <span id="block-val" class="badge bg-secondary fs-6">11</span>
                                 <label class="fw-bold text-light ms-3">常数 C:</label>
-                                <input type="range" class="form-range w-25" id="c-input" min="0" max="10" value="2" step="1">
+                                <input type="range" class="form-range w-25" id="c-input" min="-5" max="10" value="2" step="1">
                                 <span id="c-val" class="badge bg-secondary fs-6">2</span>
                             </div>
 
-                            <div id="param-watershed" class="param-group"><span class="text-white">基于形态学与距离变换的自动分水岭分割。</span></div>
+                            <div id="param-watershed" class="param-group">
+                                <label class="fw-bold text-light">标记严格度:</label>
+                                <input type="range" class="form-range w-50" id="marker-input" min="0.3" max="0.9" value="0.7" step="0.1">
+                                <span id="marker-val" class="badge bg-secondary fs-6">0.7</span>
+                                <span class="text-muted small ms-2">值越小标记越多、分得越细，也越容易过分割</span>
+                            </div>
 
                             <div id="param-kmeans_region" class="param-group">
                                 <label class="fw-bold text-light">分割区域数量 (K值):</label>
@@ -239,20 +249,64 @@
 
     <script>
         let currentAlgorithm = 'translate';
+
+        // 缩放/平移会不会显示失真，取决于"屏幕像素"与"图像像素"是否统一换算。
+        // 这里原图的显示尺寸固定（放大基准），结果图按同一系数换算：0.5 倍就是原图的一半，
+        // 2 倍就是原图的两倍（超出画布时会自动出现滚动条），保证看到的就是真实倍数。
+        const layoutImages = () => {
+            const o = document.getElementById('origin-img');
+            const r = document.getElementById('result-img');
+            if (!o || !o.naturalWidth) return;
+            const box = o.closest('.image-container');
+            const cw = box.clientWidth - 30, ch = box.clientHeight - 30;
+            if (cw <= 0 || ch <= 0) return;
+            const ow = o.naturalWidth, oh = o.naturalHeight;
+            const zoom = Math.min(1, cw / ow, ch / oh);
+            o.style.width = Math.round(ow * zoom) + 'px';
+            o.style.height = Math.round(oh * zoom) + 'px';
+            if (r && r.naturalWidth > 0) {
+                r.style.width = Math.round(r.naturalWidth * zoom) + 'px';
+                r.style.height = Math.round(r.naturalHeight * zoom) + 'px';
+            }
+        };
+
+        // 刻度球用像素定位（不用 calc 乘百分比），位置只依赖滑槽的实测宽度
+        const layoutTicks = () => {
+            document.querySelectorAll('.ticks-container').forEach(c => {
+                const w = c._input ? c._input.clientWidth : c.clientWidth;
+                if (w <= 0 || !c._ticks) return;
+                c._ticks.forEach(([el, f]) => {
+                    el.style.left = Math.round(8 + f * (w - 16)) + 'px';
+                });
+            });
+        };
+
+        window.addEventListener('resize', () => { layoutImages(); layoutTicks(); });
+
         window.addEventListener('DOMContentLoaded', () => {
+            document.getElementById('origin-img').addEventListener('load', layoutImages);
             document.querySelectorAll('input[type="range"].form-range').forEach(input => {
                 const min = parseFloat(input.min), max = parseFloat(input.max), step = parseFloat(input.step) || 1;
-                const count = Math.floor((max - min) / step) + 1;
-                if (count >= 2 && count <= 20) {
+                // 用四舍五入而不是 floor：0.1 步长在浮点下会算成 18.999…，floor 会少放一个刻度球
+                const count = Math.round((max - min) / step) + 1;
+                if (count >= 2 && count <= 40) {
                     const wrapper = document.createElement('div'); wrapper.className = 'slider-wrapper';
                     let widthClass = input.classList.contains('w-50') ? 'w-50' : (input.classList.contains('w-25') ? 'w-25' : 'w-100');
                     wrapper.classList.add(widthClass); input.classList.remove('w-50', 'w-25'); input.classList.add('w-100');
                     input.parentNode.insertBefore(wrapper, input); wrapper.appendChild(input);
                     const tickContainer = document.createElement('div'); tickContainer.className = 'ticks-container';
-                    for (let i = 0; i < count; i++) { const tick = document.createElement('div'); tick.className = 'tick'; tickContainer.appendChild(tick); }
+                    tickContainer._ticks = []; tickContainer._input = input;
+                    for (let i = 0; i < count; i++) {
+                        const tick = document.createElement('div'); tick.className = 'tick';
+                        const f = count > 1 ? i / (count - 1) : 0;
+                        tickContainer._ticks.push([tick, f]);
+                        tickContainer.appendChild(tick);
+                    }
                     wrapper.appendChild(tickContainer);
                 }
             });
+            layoutImages();
+            requestAnimationFrame(layoutTicks);
         });
 
         document.querySelectorAll('.algo-btn').forEach(btn => {
@@ -262,6 +316,7 @@
                 document.querySelectorAll('.param-group').forEach(g => g.classList.remove('active'));
                 const activeParam = document.getElementById('param-' + currentAlgorithm);
                 if (activeParam) activeParam.classList.add('active');
+                requestAnimationFrame(layoutTicks);
             });
         });
 
@@ -272,13 +327,14 @@
         bindSlider('value-input', 'value-val', '');
         bindSlider('gamma-input', 'gamma-val', '');
         bindSlider('strength-input', 'strength-val', '');
-        bindSlider('tx-input', 'tx-val', '');
-        bindSlider('ty-input', 'ty-val', '');
+        bindSlider('tx-input', 'tx-val', '%');
+        bindSlider('ty-input', 'ty-val', '%');
         bindSlider('angle-input', 'angle-val', '°');
         bindSlider('scale-input', 'scale-val', 'x');
         bindSlider('shearx-input', 'shearx-val', '');
         bindSlider('sheary-input', 'sheary-val', '');
         bindSlider('d0-input', 'd0-val', '');
+        bindSlider('marker-input', 'marker-val', '');
         bindSlider('low-input', 'low-val', '');
         bindSlider('high-input', 'high-val', '');
         bindSlider('block-input', 'block-val', '');
@@ -304,6 +360,7 @@
             else if (currentAlgorithm === 'canny') { payload.low = document.getElementById('low-input').value; payload.high = document.getElementById('high-input').value; }
             else if (currentAlgorithm === 'sobel') payload.ksize = document.getElementById('sobel-ksize-input').value;
             else if (currentAlgorithm === 'adaptive_thresh') { payload.block_size = document.getElementById('block-input').value; payload.c = document.getElementById('c-input').value; }
+            else if (currentAlgorithm === 'watershed') payload.marker_ratio = document.getElementById('marker-input').value;
             else if (currentAlgorithm === 'kmeans_region') payload.k = document.getElementById('k-input').value;
 
             fetch('/process', {
@@ -313,7 +370,13 @@
             .then(data => {
                 if (data.success) {
                     const resultImg = document.getElementById('result-img');
+                    resultImg.onload = layoutImages;
                     resultImg.src = data.result_url + '?t=' + new Date().getTime(); resultImg.classList.remove('d-none');
+                    if (data.out_w) {
+                        const sizeDisplay = document.getElementById('size-display');
+                        sizeDisplay.textContent = `${data.src_w}×${data.src_h} → ${data.out_w}×${data.out_h}`;
+                        sizeDisplay.classList.remove('d-none');
+                    }
                     document.getElementById('placeholder-text').classList.add('d-none');
                     document.getElementById('download-btn').href = '/download/' + data.download_name;
                     document.getElementById('download-btn').classList.remove('d-none');
