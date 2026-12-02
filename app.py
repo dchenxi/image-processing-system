@@ -59,25 +59,50 @@ def cv_imwrite(file_path, img):
 
 @app.route('/')
 def index():
-    return render_template('index.html')
+    image = session.get('current_image')
+    src_w = src_h = None
+    if image:
+        path = os.path.join(app.config['UPLOAD_FOLDER'], image)
+        img = cv_imread(path) if os.path.exists(path) else None
+        if img is not None:
+            src_h, src_w = img.shape[:2]
+        else:
+            session.pop('current_image', None)
+            image = None
+    file_name = session.get('current_name') if image else None
+    return render_template('app.html', image=image, src_w=src_w, src_h=src_h, file_name=file_name)
 
 @app.route('/upload', methods=['POST'])
 def upload_file():
-    if 'file' not in request.files: return "没有文件", 400
+    ajax = request.args.get('ajax') == '1'
+    if 'file' not in request.files:
+        return (jsonify({'error': '没有文件'}), 400) if ajax else ("没有文件", 400)
     file = request.files['file']
-    if file.filename == '': return "没有选择文件", 400
+    if file.filename == '':
+        return (jsonify({'error': '没有选择文件'}), 400) if ajax else ("没有选择文件", 400)
     if file and allowed_file(file.filename):
         ext = os.path.splitext(file.filename)[1].lower()
         new_filename = f"img_{uuid.uuid4().hex[:8]}{ext}"
         file.save(os.path.join(app.config['UPLOAD_FOLDER'], new_filename))
         session['current_image'] = new_filename
-        return redirect(url_for('workspace'))
-    return "不支持的文件格式", 400
+        session['current_name'] = file.filename
+        if ajax:
+            img = cv_imread(os.path.join(app.config['UPLOAD_FOLDER'], new_filename))
+            return jsonify({
+                'success': True,
+                'image': new_filename,
+                'url': f'/static/uploads/{new_filename}',
+                'src_w': int(img.shape[1]) if img is not None else None,
+                'src_h': int(img.shape[0]) if img is not None else None,
+                'file_name': file.filename
+            })
+        return redirect(url_for('index'))
+    return (jsonify({'error': '不支持的文件格式'}), 400) if ajax else ("不支持的文件格式", 400)
 
 @app.route('/workspace')
 def workspace():
-    if 'current_image' not in session: return redirect(url_for('index'))
-    return render_template('workspace.html', image=session['current_image'])
+    # 上传与处理已合并到同一个页面，旧地址只做兼容跳转
+    return redirect(url_for('index'))
 
 @app.route('/process', methods=['POST'])
 def process_image():
@@ -96,10 +121,14 @@ def process_image():
     try:
         # ---------- 1. 基本运算 ----------
         if algorithm == 'translate':
-            tx = int(data.get('tx', 50))
-            ty = int(data.get('ty', 50))
+            # 偏移量以百分比给出（相对图像宽/高），再换算成像素
+            tx_pct = max(-100.0, min(100.0, float(data.get('tx', 20))))
+            ty_pct = max(-100.0, min(100.0, float(data.get('ty', 20))))
+            h, w = img.shape[:2]
+            tx = int(round(w * tx_pct / 100.0))
+            ty = int(round(h * ty_pct / 100.0))
             M = np.float32([[1, 0, tx], [0, 1, ty]])
-            result_img = cv2.warpAffine(img, M, (img.shape[1], img.shape[0]))
+            result_img = cv2.warpAffine(img, M, (w, h))
 
         elif algorithm == 'rotate':
             angle = float(data.get('angle', 45))
@@ -166,13 +195,14 @@ def process_image():
 
         elif algorithm == 'fft_lowpass':
             gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-            d0 = int(data.get('d0', 30))
+            d0 = int(data.get('d0', 60))
             rows, cols = gray.shape
             crow, ccol = rows // 2, cols // 2
             f = np.fft.fft2(gray)
             fshift = np.fft.fftshift(f)
-            mask = np.zeros((rows, cols), np.uint8)
-            mask[crow-d0:crow+d0, ccol-d0:ccol+d0] = 1
+            # 圆盘掩膜：半径 D0 以内的低频保留，以外置零（理想低通）
+            yy, xx = np.ogrid[:rows, :cols]
+            mask = (((xx - ccol) ** 2 + (yy - crow) ** 2) <= d0 ** 2).astype(np.float32)
             fshift = fshift * mask
             f_ishift = np.fft.ifftshift(fshift)
             img_back = np.fft.ifft2(f_ishift)
@@ -218,9 +248,11 @@ def process_image():
             opening = cv2.morphologyEx(thresh, cv2.MORPH_OPEN, kernel, iterations=2)
             # 确定背景区域
             sure_bg = cv2.dilate(opening, kernel, iterations=3)
-            # 寻找前景区域
+            # 寻找前景区域（标记严格度：比例越小，留下的核心越多、区域越细）
+            marker_ratio = float(data.get('marker_ratio', 0.7))
+            marker_ratio = min(0.95, max(0.2, marker_ratio))
             dist_transform = cv2.distanceTransform(opening, cv2.DIST_L2, 5)
-            ret, sure_fg = cv2.threshold(dist_transform, 0.7 * dist_transform.max(), 255, 0)
+            ret, sure_fg = cv2.threshold(dist_transform, marker_ratio * dist_transform.max(), 255, 0)
             # 寻找未知区域
             sure_fg = np.uint8(sure_fg)
             unknown = cv2.subtract(sure_bg, sure_fg)
@@ -230,9 +262,13 @@ def process_image():
             markers[unknown == 255] = 0
             # 分水岭变换
             markers = cv2.watershed(img, markers)
-            # 将边界标记为红色
+            # 将边界标记为红色（线宽随图像尺寸放大，避免大图上一条细线看不见）
             result_img = img.copy()
-            result_img[markers == -1] = [0, 0, 255]
+            boundary = (markers == -1).astype(np.uint8)
+            thick = max(1, int(min(img.shape[:2]) / 700))
+            if thick > 1:
+                boundary = cv2.dilate(boundary, np.ones((thick, thick), np.uint8))
+            result_img[boundary == 1] = [0, 0, 255]
 
         elif algorithm == 'kmeans_region':
             k = int(data.get('k', 3))
@@ -255,16 +291,52 @@ def process_image():
 
     elapsed_time = round((time.time() - start_time) * 1000, 2)
 
+    # ================= 统计信息 =================
+    # 供页面下方的数据卡片与折线图（灰度直方图）使用
+    def gray_of(im):
+        return im if im.ndim == 2 else cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
+
+    gray_res = gray_of(result_img)
+    gray_src = gray_of(img)
+
+    def hist64(g):
+        h = cv2.calcHist([g], [0], None, [64], [0, 256]).flatten()
+        m = float(h.max()) or 1.0
+        return [round(float(v) / m, 3) for v in h]
+
+    # 峰值信噪比：只有尺寸与通道都一致时才可比（缩放/平移/剪切后不可比）
+    psnr = None
+    if result_img.shape == img.shape:
+        mse = float(np.mean((img.astype(np.float32) - result_img.astype(np.float32)) ** 2))
+        psnr = 99.99 if mse <= 0 else round(10 * np.log10(255.0 ** 2 / mse), 2)
+
+    stats = {
+        'mean': round(float(gray_res.mean()), 2),
+        'std': round(float(gray_res.std()), 2),
+        'psnr': psnr,
+        'bins_src': hist64(gray_src),
+        'bins_res': hist64(gray_res),
+    }
+
     return jsonify({
         'success': True,
         'result_url': f'/static/results/{result_filename}',
         'download_name': result_filename,
-        'time': elapsed_time
+        'time': elapsed_time,
+        'src_w': int(img.shape[1]),
+        'src_h': int(img.shape[0]),
+        'out_w': int(result_img.shape[1]),
+        'out_h': int(result_img.shape[0]),
+        'stats': stats
     })
 
 @app.route('/download/<filename>')
 def download(filename):
     return send_from_directory(app.config['RESULT_FOLDER'], filename, as_attachment=True)
+
+@app.route('/download_original/<filename>')
+def download_original(filename):
+    return send_from_directory(app.config['UPLOAD_FOLDER'], filename, as_attachment=True)
 
 if __name__ == '__main__':
     app.run(debug=True, port=5000)
