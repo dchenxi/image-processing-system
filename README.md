@@ -34,8 +34,7 @@ python app.py
 app.py                 # 路由、会话与算法调度
 requirements.txt       # 依赖清单（pip install -r requirements.txt）
 templates/             # 由 Flask 渲染的页面模板
-  index.html           # 欢迎页：图像上传
-  workspace.html       # 工作台：菜单、参数面板与双屏对比
+  app.html             # 单页界面：上传、算法导航、参数、双屏对比与统计
 static/                # 运行时目录，仓库中不提交
   uploads/             # 原始图像（UUID 命名）
   results/             # 处理结果（一请求一文件）
